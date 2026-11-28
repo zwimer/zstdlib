@@ -32,6 +32,8 @@ class LockHungError(RuntimeError):
 class AbstractIPLock(ABC):
     """An abstract interprocess lock that uses a Path for IPC synchronization"""
 
+    _rc: int  # Instance varaible for subclasses to define
+
     # Abstract Methods
 
     @property
@@ -40,9 +42,15 @@ class AbstractIPLock(ABC):
         """The path this lock is synchronized across processes with"""
 
     @property
-    @abstractmethod
-    def acquired(self) -> bool:
-        """Whether the lock has been acquired or not"""
+    def acquired(self) -> int:
+        """Return True if the lock has been acquired; an alias for bool(self.hold_count)"""
+        return bool(self.hold_count)
+
+    @property
+    def hold_count(self) -> int:
+        """Return the lock hold count / how many times this lock must be released"""
+        assert self._rc >= 0
+        return self._rc
 
     @abstractmethod
     def _acquire(self, blocking: bool, timeout_per: float | None) -> bool:
@@ -148,12 +156,6 @@ class GlobalIPLock(KeyedInstance, AbstractIPLock):
         """The path the lock is synchronized on"""
         return self._path
 
-    @property
-    @override
-    def acquired(self) -> bool:
-        """Return true if acquired"""
-        return bool(self._rc)
-
     @override
     def _acquire(self, blocking: bool, timeout_per: float | None) -> bool:
         ret: bool = True
@@ -204,6 +206,7 @@ class _IPLock(AbstractIPLock):
         """
         Construct an inter process lock syncronized by gipl (or GlobalIPLock.new(gipl) if str | Path)
         If a lock of a different reentrancy setting already exists for this gipl, raise LockPathInUseError
+        args / kwargs are exclusively for super.__init__
         """
         super().__init__(*args, **kwargs)  # For MRO superclasses
         if isinstance(gipl, Path | str):
@@ -228,12 +231,6 @@ class _IPLock(AbstractIPLock):
     def path(self) -> Path:
         """The path the lock is synchronized on"""
         return self._gipl.path
-
-    @property
-    @override
-    def acquired(self) -> bool:
-        """Return true if locked"""
-        return bool(self._rc)  # Might return False during .release() after rc -=1, before .release()
 
     @override
     def _acquire(self, blocking: bool, timeout_per: float | None) -> bool:

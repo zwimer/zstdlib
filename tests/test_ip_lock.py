@@ -185,26 +185,34 @@ class TestGlobalProcessLock(unittest.TestCase):
     def test_sole_owner(self) -> None:
         with mk_gipl() as lock:
             self.assertFalse(lock.acquired)
+            self.assertEqual(lock.hold_count, 0)
             # Can acquire existing file
             self.assertTrue(lock.acquire(timeout_per=0))
             self.assertTrue(lock.acquired)
+            self.assertEqual(lock.hold_count, 1)
             # Re-acquisition, count == 2
             self.assertTrue(lock.acquire(timeout_per=0))
             self.assertTrue(lock.acquired)
+            self.assertEqual(lock.hold_count, 2)
             # Release 1/2
             lock.release()
             self.assertTrue(lock.acquired)
+            self.assertEqual(lock.hold_count, 1)
             # Release 2/2
             lock.release()
             self.assertFalse(lock.acquired)
+            self.assertEqual(lock.hold_count, 0)
             # Release 3/2
             with self.assertRaises(NotAcquiredError):
                 lock.release()
             self.assertFalse(lock.acquired)
+            self.assertEqual(lock.hold_count, 0)
             # CM exit, lock file removed by NTF
         # Fresh acquire on non-existing file
         lock.acquire(timeout_per=0)
+        self.assertTrue(lock.acquired)
         lock.release()
+        self.assertFalse(lock.acquired)
 
     def test_global(self) -> None:
         with mk_gipl() as lock:
@@ -259,6 +267,7 @@ class TestIPLocks(unittest.TestCase):
             # pylint: disable=protected-access
             self.assertIs(lock._gipl, lock2._gipl)
             self.assertFalse(lock._gipl.acquired)
+            self.assertEqual(lock._gipl.hold_count, 0)
             with enter(lock):
 
                 def chk() -> None:
@@ -317,13 +326,17 @@ class TestIPLocks(unittest.TestCase):
         # pylint: enable=protected-access
         with mk_lock(IPLock) as lock, enter(lock):
             self.assertTrue(lock.acquired)
+            self.assertEqual(lock.hold_count, 1)
             self.assertFalse(lock.acquire(timeout_per=2))
             self.assertTrue(lock.acquired)
+            self.assertEqual(lock.hold_count, 1)
         self.assertFalse(lock.acquired)
         del lock
         with mk_lock(RIPLock) as rlock, enter(rlock), enter(rlock):
             self.assertTrue(rlock.acquired)
+            self.assertEqual(rlock.hold_count, 2)
         self.assertFalse(rlock.acquired)
+        self.assertEqual(rlock.hold_count, 0)
         del rlock
 
         with mk_lock(IPLock) as lock, self.assertRaises(LockPathInUseError):
