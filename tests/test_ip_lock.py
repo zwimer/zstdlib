@@ -79,6 +79,7 @@ class IPLog:  # Not thread-safe
 
 
 class RemoteProc:
+    _timeout: int = 10
 
     type Logger = Callable[[str], None]
 
@@ -92,12 +93,12 @@ class RemoteProc:
         self._path = path
         self._log = log
 
-    def start(self) -> None:
+    def __enter__(self) -> None:
         self._p.start()
 
-    def die(self, timeout: int) -> None:
-        assert isinstance(timeout, int) and 0 <= timeout <= 10
-        self._p.join(timeout)
+    def __exit__(self, *_: object) -> None:
+        assert isinstance(self._timeout, int) and 0 <= self._timeout <= 10
+        self._p.join(self._timeout)
         if self._p.is_alive():
             self._log("Alive")
             self._p.kill()
@@ -123,6 +124,15 @@ def gipl_p1(log: RemoteProc.Logger, path: Path) -> None:
             log("Double locked; sleeping")
             time.sleep(DELAY)
             log("Awake")
+
+
+def gipl_p2(log: RemoteProc.Logger, path: Path) -> None:
+    lock = GIPL.new(path)
+    got = lock.acquire(timeout_per=1)
+    log("Got" if got else "No got")
+    if got:  # Just in case
+        lock.release()
+        log("Released")
 
 
 # Unit tests
@@ -228,11 +238,9 @@ class TestGlobalProcessLock(unittest.TestCase):
 
     def test_ipc(self) -> None:
         log = IPLog()
-        with mk_gipl() as lock:
-            p = RemoteProc(gipl_p1, log, lock.path, pid=2)
-            with enter(lock):
-                log("Starting child")
-                p.start()
+        with mk_gipl() as lock, enter(lock):
+            log("Starting child")
+            with RemoteProc(gipl_p1, log, lock.path, pid=2):
                 time.sleep(DELAY)
                 log("Releasing")
                 lock.release()
@@ -252,6 +260,19 @@ class TestGlobalProcessLock(unittest.TestCase):
             "PID-1: Got",
         ]
         self.assertEqual(log.read(), expected)
+
+    def test_no_block(self) -> None:
+        log = IPLog()
+        with mk_gipl() as lock:
+            self.assertFalse(lock.acquired)
+            self.assertTrue(lock.acquire(False))
+            self.assertTrue(lock.acquired)
+            with RemoteProc(gipl_p2, log, lock.path, pid=2):
+                pass
+            # Verify rc and normal acquire after
+            self.assertTrue(lock.acquire())
+            self.assertEqual(lock.hold_count, 2)
+        self.assertEqual(log.read(), ["PID-1: START", "PID-1: No got", "PID-1: FIN"])
 
 
 class TestIPLocks(unittest.TestCase):

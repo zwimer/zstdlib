@@ -54,7 +54,10 @@ class AbstractIPLock(ABC):
 
     @abstractmethod
     def _acquire(self, blocking: bool, timeout_per: float | None) -> bool:
-        """Acquire the lock, assumes blocking if timeout_per and args are valid"""
+        """
+        Acquire the lock, return False only if (timeout or not blocking) and acquisition fails
+        Assumes blocking if timeout_per and args are valid
+        """
 
     @abstractmethod
     def release(self) -> None:
@@ -158,13 +161,12 @@ class GlobalIPLock(KeyedInstance, AbstractIPLock):
 
     @override
     def _acquire(self, blocking: bool, timeout_per: float | None) -> bool:
-        ret: bool = True
         with self._t_lock:
             assert bool(self._rc) == self._ip_lock.acquired
-            if not self._rc or not self._ip_lock.acquire(blocking=False):
-                ret = self._ip_lock.acquire(timeout=timeout_per) if blocking else False
-            self._rc += 1
-        return ret
+            if self._rc or self._ip_lock.acquire(blocking, timeout=timeout_per):
+                self._rc += 1
+                return True
+        return False
 
     @override
     def release(self) -> None:
